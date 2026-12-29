@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Piluseti 世界</title>
+<style>
+:root{--bg:#f6f4ef;--card:#fff;--ink:#181a1f;--sub:#6b6f7a;--line:#e4e1d8;--accent:#1f4fd1;--up:#d32f2f;--down:#0b8a4b}
+@media (prefers-color-scheme:dark){:root{--bg:#14161b;--card:#1d2028;--ink:#eceef2;--sub:#9aa0ad;--line:#2d313c;--accent:#7ea2ff;--up:#ff6b6b;--down:#3ecf8e}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;padding-bottom:calc(66px + env(safe-area-inset-bottom))}
+header{padding:12px 16px 8px;display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+header b{font-size:20px}header span{color:var(--sub);font-size:14px;text-align:right}
+main{padding:0 12px;max-width:760px;margin:0 auto}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+h2{font-size:21px;margin:0 0 8px;line-height:1.4}h3{font-size:15px;margin:12px 0 4px;color:var(--sub)}
+.row{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--line)}
+.row:last-child{border-bottom:0}.row>span{min-width:0;overflow-wrap:anywhere}.row>:last-child:not(:only-child){text-align:right;white-space:nowrap;flex-shrink:0}
+.tap{cursor:pointer}a,.link{color:var(--accent);cursor:pointer;text-decoration:none}
+.sub{color:var(--sub);font-size:14px}.up{color:var(--up)}.down{color:var(--down)}
+.tag{display:inline-block;padding:0 8px;border-radius:6px;font-size:13px;color:#fff}
+.g很好{background:#00a651}.g向好{background:#86cf9b;color:#10301c}.g不好{background:#ee9090;color:#3a0b0b}.g很不好{background:#c4161c}
+button,input,select{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:7px 12px}
+button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+input{width:100%}
+.bar{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+.grid div{border:1px solid var(--line);border-radius:10px;padding:7px 9px}.grid small{display:block;color:var(--sub);font-size:12px}
+canvas{width:100%;height:320px;display:block}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;border:0;border-radius:0;background:none;padding:12px 0;color:var(--sub)}
+nav button.on{color:var(--accent);background:none;font-weight:700}
+</style>
+</head>
+<body>
+<header><b>Piluseti 世界</b><span id="clock">载入中…</span></header>
+<main id="main"></main>
+<nav id="nav"></nav>
+<script>
+"use strict";
+const TABS=[["news","日报"],["market","行情"],["world","国家"],["people","人物"],["firms","企业"]];
+let meta,news,index=null,cache={},view={tab:"news"},stack=[],issue=0,tf=1;
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const money=x=>{const a=Math.abs(x);return (x<0?"-":"")+"$"+(a>=1e8?(a/1e8).toFixed(1)+"亿":a>=1e4?(a/1e4).toFixed(1)+"万":Math.round(a).toLocaleString())};
+const date=m=>`第${Math.floor((m-1)/12)+1}年${(m-1)%12+1}月`;
+const elapsed=()=>Date.now()/1000-meta.t0;
+const nowM=()=>Math.max(1,Math.min(meta.until,Math.floor(elapsed()/meta.period)+1));
+const follows=()=>{try{return JSON.parse(localStorage.getItem("follow")||"[]")}catch(e){return mem}};
+let mem=[];
+const setFollows=a=>{mem=a;try{localStorage.setItem("follow",JSON.stringify(a))}catch(e){}};
+const get=async p=>{const r=await fetch(p+"?t="+Date.now(),{cache:"no-store"});if(!r.ok)throw new Error(p);return r.json()};
+const country=async c=>cache[c]||(cache[c]=await get(`data/c/${c}.json`));
+const names=async()=>index||(index=await get("data/index.json"));
+const cname=c=>(meta.countries.find(x=>x.code===c)||{}).name||c;
+const tag=g=>`<span class="tag g${g}">${g}</span>`;
+
+async function load(){
+  const m=await get("data/meta.json");
+  if(!meta||m.m!==meta.m){meta=m;news=await get("data/news.json");cache={};index=null;return true}
+  return false;
+}
+function clock(){
+  const m=nowM(),left=Math.max(0,Math.ceil(m*meta.period-elapsed()));
+  const stale=elapsed()/meta.period>meta.until;
+  $("#clock").innerHTML=stale?`${date(m)}<br>等待云端更新`:`${date(m)}<br>下一期 ${Math.floor(left/60)}:${String(left%60).padStart(2,"0")}`;
+}
+const visibleCandles=()=>{const e=elapsed();return news.candles.filter(c=>(c[0]-1)*meta.period+c[1]*meta.period/5<=e)};
+// 第 m 期日报在 m 月过完时出版
+const visiblePapers=()=>news.papers.filter(p=>p.m<nowM());
+
+function go(v,push=true){if(push)stack.push(view);view=v;render();window.scrollTo(0,0)}
+const back=()=>go(stack.pop()||{tab:view.tab},false);
+const backBtn=()=>`<div class="bar"><button data-back>‹ 返回</button></div>`;
+
+function pageNews(){
+  const list=visiblePapers();if(!list.length)return `<div class="card">第一期日报还在印刷中。</div>`;
+  const p=issue&&list.find(x=>x.m===issue)||list[list.length-1];
+  const i=list.indexOf(p);
+  let h=`<div class="bar"><button data-issue="${i>0?list[i-1].m:p.m}">‹ 上一期</button><button data-issue="${i<list.length-2?list[i+1].m:0}">下一期 ›</button><button data-issue="0">最新</button></div>`;
+  h+=`<div class="card"><div class="sub">世界日报 · ${p.date}　人口 ${p.pop.toLocaleString()}　币价 ${p.price}（<span class="${p.change>=0?"up":"down"}">${p.change>=0?"+":""}${p.change}%</span>）</div><h2>${esc(p.head)}</h2>`;
+  for(const s of ["头条","国际","经济","社会","市场","人物"]){
+    const items=p.items.filter(x=>x[0]===s);if(!items.length)continue;
+    h+=`<h3>${s}</h3>`+items.map(x=>`<div class="row ${x[2]?"tap":""}" ${x[2]?`data-country="${x[2]}"`:""}><span>${esc(x[1])}</span></div>`).join("");
+  }
+  return h+"</div>";
+}
+
+function pageMarket(){
+  const c=visibleCandles(),last=c.length?c[c.length-1][5]:0;
+  const yearAgo=c.length>60?c[c.length-61][5]:(c.length?c[0][2]:last);
+  const pct=yearAgo?(last/yearAgo-1)*100:0;
+  return `<div class="card"><h2>${last.toFixed(1)} <span class="sub">美元/币</span> <span class="${pct>=0?"up":"down"}" style="font-size:16px">近一年 ${pct>=0?"+":""}${pct.toFixed(1)}%</span></h2>
+  <div class="bar">${[[1,"1分"],[5,"1月"],[15,"1季"],[60,"1年"]].map(([v,n])=>`<button class="${tf===v?"on":""}" data-tf="${v}">${n}</button>`).join("")}</div>
+  <canvas id="k"></canvas><div class="sub">一根 1 分线约等于游戏里的 6 天。价格由世界里每个人的买卖推出来。</div></div>
+  <div class="card"><div class="grid">
+  <div><small>油价指数</small>${meta.world.oil}</div><div><small>粮价指数</small>${meta.world.food}</div><div><small>全球升温</small>${meta.world.temp}°C</div>
+  <div><small>疫情</small>${meta.world.pandemic?"流行中":"无"}</div><div><small>科技热潮</small>${esc(meta.world.tech||"无")}</div><div><small>战事</small>${meta.wars.length||"无"}</div></div>
+  ${meta.wars.map(w=>`<div class="row"><span>${esc(w.a)} × ${esc(w.b)}</span><span>${w.stage} ${w.months}个月</span></div>`).join("")}</div>`;
+}
+function drawK(){
+  const cv=$("#k");if(!cv)return;
+  const raw=visibleCandles(),bars=[];let key=null;
+  for(const c of raw){
+    const k=Math.floor(((c[0]-1)*5+c[1])/tf);
+    if(k!==key){bars.push({o:c[2],h:c[3],l:c[4],c:c[5],m:c[0]});key=k}
+    else{const b=bars[bars.length-1];b.h=Math.max(b.h,c[3]);b.l=Math.min(b.l,c[4]);b.c=c[5]}
+  }
+  const dpr=devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight;cv.width=W*dpr;cv.height=H*dpr;
+  const g=cv.getContext("2d");g.scale(dpr,dpr);
+  const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  const show=bars.slice(-Math.floor((W-48)/6));if(!show.length)return;
+  let lo=Math.min(...show.map(b=>b.l)),hi=Math.max(...show.map(b=>b.h));const pad=(hi-lo)*.08||1;lo-=pad;hi+=pad;
+  const y=v=>8+(hi-v)/(hi-lo)*(H-32);
+  g.font="12px sans-serif";g.fillStyle=css("--sub");g.strokeStyle=css("--line");
+  for(let i=0;i<=4;i++){const v=lo+(hi-lo)*i/4;g.beginPath();g.moveTo(0,y(v));g.lineTo(W-46,y(v));g.stroke();g.fillText(v.toFixed(0),W-42,y(v)+4)}
+  show.forEach((b,i)=>{const x=i*6+3,col=css(b.c>=b.o?"--up":"--down");g.strokeStyle=g.fillStyle=col;
+    g.beginPath();g.moveTo(x,y(b.h));g.lineTo(x,y(b.l));g.stroke();g.fillRect(x-2,y(Math.max(b.o,b.c)),4,Math.max(1,Math.abs(y(b.o)-y(b.c))))});
+  g.fillStyle=css("--sub");g.fillText(date(show[0].m),0,H-6);const t=date(show[show.length-1].m);g.fillText(t,W-46-g.measureText(t).width,H-6);
+}
+
+function pageWorld(){
+  const order={"很好":0,"向好":1,"不好":2,"很不好":3},by=view.sort||"people";
+  const list=[...meta.countries].sort(by==="grade"?(a,b)=>order[a.grade]-order[b.grade]||b.growth-a.growth:(a,b)=>b.people-a.people);
+  return `<div class="sub" style="margin:0 4px 8px">数据截至 ${date(meta.m)}</div><div class="bar"><button class="${by==="people"?"on":""}" data-sort="people">按人口</button><button class="${by==="grade"?"on":""}" data-sort="grade">按经济</button></div>
+  <div class="card">${list.map(c=>`<div class="row tap" data-country="${c.code}"><span><b>${esc(c.name)}</b> ${tag(c.grade)}${c.war?` <span class="tag g很不好">${c.war}</span>`:""}<div class="sub">${c.people}人 · 失业 ${c.unemp}% · 通胀 ${c.infl}%</div></span><span>${money(c.wage)}<div class="sub">月薪基准</div></span></div>`).join("")}</div>`;
+}
+async function pageCountry(code){
+  const d=await country(code),c=meta.countries.find(x=>x.code===code);
+  const bud=o=>Object.entries(o||{}).sort((a,b)=>b[1]-a[1]).map(([k,v])=>`<div class="row"><span>${esc(k)}</span><span>${money(v)}</span></div>`).join("");
+  const top=[...d.people].sort((a,b)=>b.w-a.w);
+  const sum=o=>Object.values(o||{}).reduce((a,b)=>a+b,0);
+  return backBtn()+`<div class="card"><h2>${esc(c.name)} ${tag(c.grade)}</h2>
+  <div>${esc(d.gov.leader)} · ${esc(d.gov.party)}（${d.gov.stance}）<div class="sub">支持率 ${c.approval}% · ${d.gov.left} 个月后大选${d.unrest?" · <span class='up'>正在抗议</span>":""}</div></div>
+  <div class="grid" style="margin-top:10px"><div><small>增长</small>${c.growth}%</div><div><small>失业</small>${c.unemp}%</div><div><small>通胀</small>${c.infl}%</div>
+  <div><small>利率</small>${d.rate}%</div><div><small>政府债务</small>${d.debt}%</div><div><small>民众心情</small>${c.mood}</div></div>
+  ${d.war?`<h3>战争</h3><div>与${esc(d.war.with)}：${d.war.stage}第 ${d.war.months} 个月，军人阵亡 ${d.war.dead}</div>`:""}
+  ${d.shocks.length?`<h3>正在经历的灾害</h3><div>${d.shocks.join("、")}</div>`:""}
+  ${d.tariff.length?`<h3>正在加征关税</h3><div>${d.tariff.map(esc).join("、")}</div>`:""}
+  <h3>对外关系</h3><div class="sub">友好</div><div>${d.friends.map(f=>`${esc(f[0])} ${f[1]}`).join("　")}</div><div class="sub">紧张</div><div>${d.foes.map(f=>`${esc(f[0])} ${f[1]}`).join("　")}</div></div>
+  <div class="card"><h3>政府本月收入</h3>${bud(d.budget["收入"])}<div class="row"><b>合计</b><b>${money(sum(d.budget["收入"]))}</b></div><h3>政府本月支出</h3>${bud(d.budget["支出"])}<div class="row"><b>合计</b><b>${money(sum(d.budget["支出"]))}</b></div></div>
+  <div class="card"><h3>最大的企业（共 ${d.firms.length} 家）</h3>${d.firms.slice(0,12).map(f=>`<div class="row tap" data-firm="${f[0]}" data-c="${code}"><span>${esc(f[1])}<div class="sub">${f[2]} · ${f[9]}年</div></span><span>${f[3]}人</span></div>`).join("")}</div>
+  <div class="card"><h3>最富的人</h3>${top.slice(0,8).map(person).join("")}<h3>最困难的人</h3>${top.filter(p=>p.age>=18).slice(-8).reverse().map(person).join("")}</div>`;
+}
+const person=p=>`<div class="row tap" data-person="${p.id}"><span>${esc(p.n)}<div class="sub">${p.age}岁 · ${esc(p.job)}</div></span><span>${money(p.w)}</span></div>`;
+
+async function pagePeople(){
+  const idx=await names(),f=follows();
+  let h=`<div class="card"><input id="q" placeholder="搜索名字" value="${esc(view.q||"")}"><div class="bar" style="margin:10px 0 0"><button data-random>随便看一个人</button></div><div id="hits">${hits(idx,view.q)}</div></div>`;
+  if(f.length){
+    let rows="";
+    for(const id of f){
+      const e=idx[id];
+      if(!e){rows+=`<div class="row"><span>编号 ${id} 已离世</span><span class="link" data-unfollow="${id}">移除</span></div>`;continue}
+      const p=(await country(e[1])).people.find(x=>x.id===id);if(!p)continue;
+      const l=p.log[p.log.length-1];
+      rows+=`<div class="row tap" data-person="${id}"><span>${esc(p.n)}<div class="sub">${cname(e[1])} · ${p.age}岁 · ${esc(p.job)}${l?`<br>${date(Math.max(1,l[0]))}：${esc(l[1])}`:""}</div></span><span>${money(p.w)}</span></div>`;
+    }
+    h+=`<div class="card"><h3>我关注的人</h3>${rows}</div>`;
+  }else h+=`<div class="card sub">打开任何一个人，点“关注”，就能在这里追着看他的人生。</div>`;
+  h+=`<div class="card"><h3>世界富豪榜</h3>${meta.rich.slice(0,30).map((r,i)=>`<div class="row tap" data-person="${r[0]}"><span>${i+1}. ${esc(r[1])}<div class="sub">${esc(r[2])} · ${esc(r[3])}</div></span><span>${money(r[4])}</span></div>`).join("")}</div>`;
+  return h;
+}
+function hits(idx,q){
+  if(!q)return "";const k=q.toLowerCase();
+  const out=[];for(const id in idx){if(idx[id][0].toLowerCase().includes(k)){out.push(`<div class="row tap" data-person="${id}"><span>${esc(idx[id][0])}</span><span class="sub">${cname(idx[id][1])}</span></div>`);if(out.length>=30)break}}
+  return out.join("")||`<div class="sub">没有找到</div>`;
+}
+async function pagePerson(id){
+  const idx=await names(),e=idx[id];
+  if(!e)return backBtn()+`<div class="card">这个人已经不在人世了。</div>`;
+  const d=await country(e[1]),p=d.people.find(x=>x.id===id);
+  const who=i=>idx[i]?`<a data-person="${i}">${esc(idx[i][0])}</a>`:"";
+  const list=a=>a.map(who).filter(Boolean).join("、")||"无";
+  const on=follows().includes(id);
+  const trait=(n,v)=>`<div><small>${n}</small>${v}</div>`;
+  return backBtn()+`<div class="card"><h2>${esc(p.n)}</h2><div class="sub">${cname(e[1])} · ${p.sex} · ${p.age}岁 · ${["初中及以下","高中/职校","本科","研究生"][p.edu]}</div>
+  <div>${esc(p.job)}${p.emp?" @ "+esc(p.emp):""}${p.goal?`　目标：${p.goal}`:""}</div>
+  <div class="bar" style="margin-top:8px"><button class="${on?"on":""}" data-follow="${id}">${on?"已关注":"关注"}</button></div>
+  <div class="grid">${trait("净资产",money(p.w))}${trait("现金",money(p.cash))}${trait("持币",p.coin)}${trait("欠债",money(p.debt))}${trait("健康",p.health)}${trait("心情",p.mood)}${trait("住房",p.house?"自有":"租住/同住")}${trait("敢冒险",p.tr[0])}${trait("节俭",p.tr[1])}${trait("进取",p.tr[2])}${trait("重情义",p.tr[3])}</div></div>
+  <div class="card"><h3>家庭和朋友</h3><div>配偶：${p.sp?who(p.sp)||"无":"无"}</div><div>父母：${list(p.par)}</div><div>子女：${list(p.kids)}</div><div>朋友：${list(p.fr)}</div></div>
+  ${p.age>=18?`<div class="card"><h3>本月账本</h3><div class="row"><span>收入</span><span class="up">${money(p.inc)}</span></div>${Object.entries(p.out).map(([k,v])=>`<div class="row"><span>${k}</span><span>-${money(v)}</span></div>`).join("")}</div>`:""}
+  <div class="card"><h3>人生记录</h3>${p.log.length?[...p.log].reverse().map(l=>`<div class="row"><span><span class="sub">${l[0]>0?date(l[0]):"开局前"}</span><br>${esc(l[1])}</span></div>`).join(""):`<div class="sub">还没有什么大事。</div>`}</div>`;
+}
+function pageFirms(){
+  return `<div class="sub" style="margin:0 4px 8px">全世界 ${meta.nfirms} 家企业 · 数据截至 ${date(meta.m)}</div><div class="card"><h3>营收最高</h3>${meta.firms.map((f,i)=>`<div class="row tap" data-country="${f[5]}"><span>${i+1}. ${esc(f[0])}<div class="sub">${esc(f[1])} · ${f[2]} · ${f[3]}人</div></span><span>${money(f[4])}<div class="sub">月营收</div></span></div>`).join("")}</div>`;
+}
+async function pageFirm(code,id){
+  const d=await country(code),f=d.firms.find(x=>x[0]===id);
+  if(!f)return backBtn()+`<div class="card">这家企业已经不存在了。</div>`;
+  const staff=d.people.filter(p=>p.emp===f[1]).sort((a,b)=>b.w-a.w);
+  return backBtn()+`<div class="card"><h2>${esc(f[1])}</h2><div class="sub">${cname(code)} · ${f[2]} · 经营 ${f[9]} 年</div>
+  <div class="grid" style="margin-top:8px"><div><small>员工</small>${f[3]}</div><div><small>月营收</small>${money(f[4])}</div><div><small>月利润</small>${money(f[5])}</div><div><small>账上现金</small>${money(f[6])}</div></div>
+  ${f[7]?`<div style="margin-top:8px">老板：<a data-person="${f[7]}">${esc(f[8])}</a></div>`:""}</div>
+  <div class="card"><h3>员工</h3>${staff.slice(0,40).map(person).join("")||"无"}</div>`;
+}
+
+let ticket=0;
+async function render(){
+  const t=++ticket;
+  $("#nav").innerHTML=TABS.map(([k,n])=>`<button class="${view.tab===k?"on":""}" data-tab="${k}">${n}</button>`).join("");
+  let h;
+  try{
+    if(view.person)h=await pagePerson(view.person);
+    else if(view.firm)h=await pageFirm(view.c,view.firm);
+    else if(view.country)h=await pageCountry(view.country);
+    else h=await ({news:pageNews,market:pageMarket,world:pageWorld,people:pagePeople,firms:pageFirms})[view.tab]();
+  }catch(e){h=`<div class="card">载入失败，稍后再试。</div>`;console.error(e)}
+  if(t!==ticket)return;
+  $("#main").innerHTML=h;drawK();
+}
+document.addEventListener("click",async e=>{
+  const el=e.target.closest("[data-tab],[data-country],[data-person],[data-firm],[data-issue],[data-tf],[data-sort],[data-back],[data-follow],[data-unfollow],[data-random]");
+  if(!el)return;const d=el.dataset;
+  if(d.tab){stack=[];go({tab:d.tab},false)}
+  else if(d.back!==undefined)back();
+  else if(d.follow){const id=+d.follow,f=follows();setFollows(f.includes(id)?f.filter(x=>x!==id):[...f,id]);render()}
+  else if(d.unfollow){setFollows(follows().filter(x=>x!==+d.unfollow));render()}
+  else if(d.person)go({tab:view.tab,person:+d.person});
+  else if(d.firm)go({tab:view.tab,firm:+d.firm,c:d.c});
+  else if(d.country)go({tab:view.tab,country:d.country});
+  else if(d.issue!==undefined){issue=+d.issue;render()}
+  else if(d.tf){tf=+d.tf;render()}
+  else if(d.sort){view.sort=d.sort;render()}
+  else if(d.random!==undefined){const k=Object.keys(await names());go({tab:view.tab,person:+k[Math.floor(Math.random()*k.length)]})}
+});
+document.addEventListener("input",async e=>{if(e.target.id==="q"){view.q=e.target.value.trim();$("#hits").innerHTML=hits(await names(),view.q)}});
+
+let lastM=0,lastC=0,lastPoll=Date.now();
+function tick(){
+  clock();
+  const m=nowM(),n=visibleCandles().length;
+  if(view.tab==="news"&&!view.person&&!view.country&&m!==lastM&&!issue)render();
+  if(view.tab==="market"&&!view.person&&!view.country&&n!==lastC)render();
+  lastM=m;lastC=n;
+  if(Date.now()-lastPoll>60000){lastPoll=Date.now();load().then(ch=>{if(ch&&document.activeElement.id!=="q")render()}).catch(()=>{})}
+}
+load().then(()=>{lastM=nowM();lastC=visibleCandles().length;clock();render();setInterval(tick,1000)}).catch(e=>{$("#clock").textContent="载入失败";console.error(e)});
+</script>
+</body>
+</html>
